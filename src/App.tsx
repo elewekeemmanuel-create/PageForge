@@ -294,21 +294,69 @@ const AnalyzeScreen = ({ state, dispatch }: { state: State; dispatch: Dispatch<A
   const [productMode, setProductMode] = useState<'manual' | 'shopify'>('manual');
   const [isFetchingShopify, setIsFetchingShopify] = useState(false);
   const [shopifySuccess, setShopifySuccess] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isProcessingFile, setIsProcessingFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && (file.type === 'image/png' || file.type === 'image/jpeg')) {
+  const processFile = (file: File) => {
+    if (file && (file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp')) {
+      setIsProcessingFile(true);
       const reader = new FileReader();
       reader.onloadend = () => {
         dispatch({ 
           type: 'SET_SCREENSHOT', 
           payload: { file, preview: reader.result as string } 
         });
+        setIsProcessingFile(false);
+        dispatch({ type: 'ADD_TOAST', payload: { message: 'Image captured successfully', type: 'success' } });
+      };
+      reader.onerror = () => {
+        setIsProcessingFile(false);
+        dispatch({ type: 'ADD_TOAST', payload: { message: 'Error reading file', type: 'error' } });
       };
       reader.readAsDataURL(file);
+    } else {
+      dispatch({ 
+        type: 'ADD_TOAST', 
+        payload: { message: 'Please upload a PNG, JPG or WebP image.', type: 'error' } 
+      });
     }
   };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) processFile(file);
+  };
+
+  useEffect(() => {
+    const handleGlobalPaste = (e: ClipboardEvent) => {
+      // Only capture paste if we are on step 1 and no input has focus or it's the URL input
+      const activeElement = document.activeElement;
+      const isInputFocused = activeElement?.tagName === 'INPUT' || activeElement?.tagName === 'TEXTAREA';
+      
+      // If the URL input is focused, we let it handle text paste normally
+      // But if there's an image in the clipboard, we want to capture it regardless
+      if (step !== 1) return;
+      
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") !== -1) {
+          const file = items[i].getAsFile();
+          if (file) {
+            processFile(file);
+            dispatch({ type: 'ADD_TOAST', payload: { message: 'Image pasted from clipboard!', type: 'success' } });
+            e.preventDefault(); // Prevent text paste if an image was handled
+            break;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handleGlobalPaste);
+    return () => window.removeEventListener('paste', handleGlobalPaste);
+  }, [step]);
 
   const mockFetchShopify = () => {
     setIsFetchingShopify(true);
@@ -686,80 +734,159 @@ const AnalyzeScreen = ({ state, dispatch }: { state: State; dispatch: Dispatch<A
           <div className="space-y-6">
             <div className="group relative">
               <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-widest font-mono mb-2 flex items-center justify-between">
-                <span>Landing Page URL</span>
-                {state.referenceUrl && state.referenceUrl.startsWith('http') && (
-                  <motion.span 
-                    initial={{ opacity: 0, scale: 0.5 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    className="text-[#00d4aa] text-[10px] flex items-center gap-1"
+                <div className="flex items-center gap-2">
+                  <span>Landing Page URL</span>
+                  <LinkIcon size={12} className={state.referenceUrl ? 'text-[#6c47ff]' : ''} />
+                </div>
+                {state.referenceUrl && (
+                  <button 
+                    onClick={() => dispatch({ type: 'SET_URL', payload: '' })}
+                    className="text-[10px] text-red-500 hover:text-red-400 flex items-center gap-1 transition-colors"
                   >
-                    <Check size={10} /> Link recognized
-                  </motion.span>
+                    <X size={10} /> Clear
+                  </button>
                 )}
               </label>
               <div className="relative">
                 <input 
+                  id="landing-page-url"
+                  name="landing-page-url"
                   type="text" 
                   autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
                   placeholder="https://competitor.com/product-page"
-                  value={state.referenceUrl}
+                  value={state.referenceUrl || ''}
                   onChange={(e) => dispatch({ type: 'SET_URL', payload: e.target.value })}
-                  onPaste={(e) => {
-                    const pastedData = e.clipboardData.getData('text');
-                    dispatch({ type: 'SET_URL', payload: pastedData.trim() });
-                    if (pastedData.startsWith('http')) {
-                      dispatch({ type: 'ADD_TOAST', payload: { message: 'URL captured successfully', type: 'success' } });
-                    }
-                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && state.referenceUrl && state.screenshotPreview) {
                       setStep(2);
                     }
                   }}
-                  className="w-full bg-[#0d0d16] border border-[#1e1e2e] rounded-xl px-4 py-4 pr-12 text-[#f0f0f8] focus:outline-none focus:border-[#6c47ff] transition-all text-lg placeholder:text-gray-700"
+                  className={`w-full bg-[#0d0d16] border rounded-xl px-4 py-4 pr-24 text-[#f0f0f8] focus:outline-none transition-all text-lg placeholder:text-gray-700 ${
+                    state.referenceUrl?.startsWith('http') 
+                      ? 'border-[#00d4aa]/50 shadow-[0_0_15px_rgba(0,212,170,0.1)]' 
+                      : 'border-[#1e1e2e] focus:border-[#6c47ff]'
+                  }`}
                 />
-                <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[#6b7280]">
-                  <LinkIcon size={20} className={state.referenceUrl ? 'text-[#6c47ff]' : ''} />
+                <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                  <button 
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const text = await navigator.clipboard.readText();
+                        if (text) {
+                          dispatch({ type: 'SET_URL', payload: text.trim() });
+                          dispatch({ type: 'ADD_TOAST', payload: { message: 'URL pasted!', type: 'success' } });
+                        }
+                      } catch (err) {
+                        dispatch({ type: 'ADD_TOAST', payload: { message: 'Please use Ctrl+V/Cmd+V to paste', type: 'info' } });
+                      }
+                    }}
+                    className="bg-[#16161f] hover:bg-[#1e1e2e] border border-[#2a2a3a] text-[#f0f0f8] text-[10px] font-bold px-3 py-1.5 rounded-lg transition-all"
+                  >
+                    PASTE
+                  </button>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-[#6b7280] italic">Paste the full URL including https://</p>
+              <div className="mt-2 flex items-center justify-between">
+                <p className="text-[10px] text-[#6b7280] italic">Enter the full URL of the reference product page</p>
+                {state.referenceUrl && state.referenceUrl.startsWith('http') && (
+                  <motion.span 
+                    initial={{ opacity: 0, x: 5 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className="text-[#00d4aa] text-[10px] font-mono font-bold flex items-center gap-1"
+                  >
+                    <Check size={10} /> Valid Link Detected
+                  </motion.span>
+                )}
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-widest font-mono mb-2">Page Screenshot</label>
-              {state.screenshotPreview ? (
-                <div className="relative group max-w-2xl">
-                  <img src={state.screenshotPreview} className="max-h-64 rounded-lg object-contain border border-[#1e1e2e]" alt="Preview" />
-                  <button 
-                    onClick={() => dispatch({ type: 'SET_SCREENSHOT', payload: { file: null, preview: null } })}
-                    className="absolute top-2 right-2 bg-red-500/80 hover:bg-red-500 text-white p-1.5 rounded-lg transition-colors flex items-center gap-1 text-xs font-bold"
+              <div className="relative">
+                {state.screenshotPreview ? (
+                  <motion.div 
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="relative group max-w-2xl"
                   >
-                    <X size={14} /> Remove
-                  </button>
-                  <div className="mt-2 flex items-center gap-2 text-xs text-[#6b7280] font-mono">
-                    <Check size={12} className="text-[#00d4aa]" />
-                    <span>{state.screenshotFile?.name} ({(state.screenshotFile?.size || 0 / 1024).toFixed(1)} KB)</span>
+                    <div className="absolute inset-0 bg-[#00d4aa] opacity-0 group-hover:opacity-10 rounded-lg transition-opacity pointer-events-none"></div>
+                    <img src={state.screenshotPreview} className="max-h-80 rounded-lg object-contain border border-[#1e1e2e] bg-black/20" alt="Preview" />
+                    <button 
+                      onClick={() => dispatch({ type: 'SET_SCREENSHOT', payload: { file: null, preview: null } })}
+                      className="absolute top-3 right-3 bg-red-500 hover:bg-red-600 text-white p-2 rounded-xl transition-all shadow-xl flex items-center gap-1 text-xs font-bold"
+                    >
+                      <X size={16} /> <span>Remove</span>
+                    </button>
+                    <div className="mt-3 flex items-center gap-3 text-xs text-[#00d4aa] font-mono bg-[#00d4aa10] w-fit px-3 py-1.5 rounded-full border border-[#00d4aa20]">
+                      <Check size={14} />
+                      <span className="font-bold">{state.screenshotFile?.name || 'pasted_image.png'}</span>
+                      <span className="text-[#6b7280] opacity-50">|</span>
+                      <span className="text-[#6b7280]">{( (state.screenshotFile?.size || 0) / 1024).toFixed(1)} KB</span>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <div 
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) processFile(file);
+                    }}
+                    className={`border-2 border-dashed rounded-xl min-h-[200px] flex flex-col items-center justify-center gap-4 cursor-pointer transition-all group relative overflow-hidden ${
+                      isDragging 
+                        ? 'border-[#6c47ff] bg-[#6c47ff10] scale-[1.02]' 
+                        : 'border-[#2a2a3a] hover:border-[#6c47ff]/50 bg-[#111118]/50'
+                    }`}
+                  >
+                    <AnimatePresence>
+                      {isProcessingFile && (
+                        <motion.div 
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          className="absolute inset-0 bg-[#0a0a0f]/80 flex flex-col items-center justify-center z-10"
+                        >
+                          <Loader2 className="text-[#6c47ff] animate-spin mb-2" size={32} />
+                          <span className="text-xs font-bold text-[#6c47ff] animate-pulse">PROCESSING IMAGE...</span>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    <div className="relative">
+                      <Camera size={40} className={`${isDragging ? 'text-[#6c47ff]' : 'text-[#6b7280] group-hover:text-[#6c47ff]'} transition-all transform ${isDragging ? 'scale-110' : ''}`} />
+                      {isDragging && (
+                        <motion.div 
+                          layoutId="drag-ring"
+                          className="absolute inset-0 border-4 border-[#6c47ff] rounded-full animate-ping opacity-30"
+                        ></motion.div>
+                      )}
+                    </div>
+                    
+                    <div className="text-center">
+                      <p className="font-bold text-[#f0f0f8] text-lg">
+                        {isDragging ? 'Release to drop your screenshot' : 'Drop reference screenshot here'}
+                      </p>
+                      <p className="text-sm text-[#6b7280] mt-1 max-w-[240px] mx-auto">
+                        Copy a screenshot and press <span className="text-[#6c47ff] font-mono">Cmd/Ctrl+V</span> to paste immediately
+                      </p>
+                    </div>
+                    
+                    <input 
+                      type="file" 
+                      ref={fileInputRef} 
+                      className="hidden" 
+                      accept="image/png, image/jpeg, image/webp" 
+                      onChange={handleFileChange} 
+                    />
                   </div>
-                </div>
-              ) : (
-                <div 
-                  onClick={() => fileInputRef.current?.click()}
-                  className="border-2 border-dashed border-[#2a2a3a] rounded-xl min-h-[160px] flex flex-col items-center justify-center gap-2 cursor-pointer hover:border-[#6c47ff]/50 transition-all group bg-[#111118]/50"
-                >
-                  <Camera size={32} className="text-[#6b7280] group-hover:text-[#6c47ff] transition-colors" />
-                  <div className="text-center">
-                    <p className="font-bold text-[#f0f0f8]">Drop PNG or JPG here</p>
-                    <p className="text-sm text-[#6b7280]">or click to browse</p>
-                  </div>
-                  <input 
-                    type="file" 
-                    ref={fileInputRef} 
-                    className="hidden" 
-                    accept="image/png, image/jpeg" 
-                    onChange={handleFileChange} 
-                  />
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
 
@@ -767,8 +894,22 @@ const AnalyzeScreen = ({ state, dispatch }: { state: State; dispatch: Dispatch<A
             <button 
               disabled={!state.referenceUrl || !state.screenshotPreview}
               onClick={() => setStep(2)}
-              className="w-full bg-[#6c47ff] hover:bg-[#5535dd] disabled:bg-[#1e1e2e] disabled:text-[#6b7280] text-white py-4 rounded-xl font-bold transition-all flex items-center justify-center gap-2 group relative"
+              className={`w-full py-4 rounded-xl font-bold transition-all flex items-center justify-center gap-2 group relative overflow-hidden ${
+                state.referenceUrl && state.screenshotPreview
+                  ? 'bg-[#6c47ff] hover:bg-[#5535dd] text-white shadow-[0_0_20px_rgba(108,71,255,0.3)] hover:shadow-[0_0_30px_rgba(108,71,255,0.5)]'
+                  : 'bg-[#1e1e2e] text-[#6b7280] cursor-not-allowed'
+              }`}
             >
+              <AnimatePresence>
+                {state.referenceUrl && state.screenshotPreview && (
+                  <motion.div 
+                    initial={{ x: '-100%' }}
+                    animate={{ x: '100%' }}
+                    transition={{ repeat: Infinity, duration: 1.5, ease: 'linear' }}
+                    className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent pointer-events-none"
+                  />
+                )}
+              </AnimatePresence>
               Next Step <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
               
               {(!state.referenceUrl || !state.screenshotPreview) && (
